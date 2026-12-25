@@ -4,6 +4,7 @@
 #include "miscadmin.h"
 #include <limits.h>
 #include "funcapi.h"
+#include "utils/tuplestore.h"
 #include "pgstat.h"
 #include "utils/backend_status.h"
 #include <sys/stat.h>
@@ -1756,6 +1757,16 @@ pgds_emit_log(ErrorData *edata)
 }
 
 
+/*
+ * log_min_messages is a scalar int on older PostgreSQL releases and an int[]
+ * indexed by MyBackendType on newer ones.  Dispatch on its declared C type
+ * instead of hardcoding a major version check.
+ */
+#define PGDS_LOG_MIN_MESSAGES \
+	(_Generic((log_min_messages), \
+			  int:   ((int *) &log_min_messages)[0], \
+			  int *: ((int *) &log_min_messages)[MyBackendType]))
+
 static void
 pgds_process_utility(PlannedStmt *pstmt, const char *queryString,
 					 bool readOnlyTree, ProcessUtilityContext context,
@@ -1793,9 +1804,9 @@ pgds_process_utility(PlannedStmt *pstmt, const char *queryString,
 		 * set when log_min_messages <= INFO.  Lower it temporarily so that
 		 * emit_log_hook fires for those messages.
 		 */
-		saved_log_min_messages = log_min_messages;
+		saved_log_min_messages = PGDS_LOG_MIN_MESSAGES;
 		if (pgds_enabled)
-			log_min_messages = Min(log_min_messages, INFO);
+			PGDS_LOG_MIN_MESSAGES = Min(saved_log_min_messages, INFO);
 	}
 
 	PG_TRY();
@@ -1812,7 +1823,7 @@ pgds_process_utility(PlannedStmt *pstmt, const char *queryString,
 		if (is_vacuum)
 		{
 			pgds_vacuum_nest_level--;
-			log_min_messages = saved_log_min_messages;
+			PGDS_LOG_MIN_MESSAGES = saved_log_min_messages;
 			pgds_analyze_pending = false;
 			pgds_analyze_schemaname[0] = '\0';
 			pgds_analyze_relname[0] = '\0';
@@ -1824,7 +1835,7 @@ pgds_process_utility(PlannedStmt *pstmt, const char *queryString,
 	if (is_vacuum)
 	{
 		pgds_vacuum_nest_level--;
-		log_min_messages = saved_log_min_messages;
+		PGDS_LOG_MIN_MESSAGES = saved_log_min_messages;
 		pgds_analyze_pending = false;
 		pgds_analyze_schemaname[0] = '\0';
 		pgds_analyze_relname[0] = '\0';

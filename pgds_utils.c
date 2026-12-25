@@ -155,7 +155,8 @@ pgds_parse_table_from_message(const char *message, char *schemaname, char *relna
  * Parse schemaname and relname from a manual VACUUM INFO message.
  *
  * The message format is:
- *   finished vacuuming "schema.table": ...
+ *   finished vacuuming "db.schema.table": ...
+ * (with fallback for 2-part "schema.table").
  *
  * Writes empty strings if the pattern is not found.
  */
@@ -164,7 +165,10 @@ pgds_parse_table_from_vacuuming(const char *message, char *schemaname, char *rel
 {
 	const char *start;
 	const char *end;
-	const char *dot;
+	const char *dot1;
+	const char *dot2;
+	const char *schema_start;
+	const char *rel_start;
 	int			len;
 
 	schemaname[0] = '\0';
@@ -179,21 +183,35 @@ pgds_parse_table_from_vacuuming(const char *message, char *schemaname, char *rel
 	if (end == NULL)
 		return;
 
-	dot = memchr(start, '.', end - start);
-	if (dot == NULL)
+	dot1 = memchr(start, '.', end - start);
+	if (dot1 == NULL)
 		return;
 
-	len = dot - start;
+	dot2 = memchr(dot1 + 1, '.', end - (dot1 + 1));
+	if (dot2 != NULL)
+	{
+		/* 3-part: db.schema.table */
+		schema_start = dot1 + 1;
+		len = dot2 - schema_start;
+		rel_start = dot2 + 1;
+	}
+	else
+	{
+		/* 2-part: schema.table */
+		schema_start = start;
+		len = dot1 - schema_start;
+		rel_start = dot1 + 1;
+	}
+
 	if (len >= NAMEDATALEN)
 		len = NAMEDATALEN - 1;
-	memcpy(schemaname, start, len);
+	memcpy(schemaname, schema_start, len);
 	schemaname[len] = '\0';
 
-	dot++;
-	len = end - dot;
+	len = end - rel_start;
 	if (len >= NAMEDATALEN)
 		len = NAMEDATALEN - 1;
-	memcpy(relname, dot, len);
+	memcpy(relname, rel_start, len);
 	relname[len] = '\0';
 }
 
